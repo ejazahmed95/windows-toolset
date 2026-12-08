@@ -1,0 +1,9 @@
+# Shared settings. Put this machine's own values in settings.local.yaml
+# (same names; that file wins and is not submitted).
+p4_port: perforce:1666
+p4v_path: C:/Program Files/Perforce/p4v.exe
+build_console: C:/Program Files (x86)/IncrediBuild/BuildConsole.exe
+workspace_root: C:/work/game
+
+# How many jobs of a recipe may run at the same time.
+max_parallel: 3

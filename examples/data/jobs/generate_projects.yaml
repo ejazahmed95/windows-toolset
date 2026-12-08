@@ -1,0 +1,13 @@
+display: Generate projects
+inputs: [platform]
+
+data:
+  batch: { type: path, value: "${setting.workspace_root}/GenerateProjects.bat" }
+
+steps:
+  - id: generate
+    action: run_batch
+    with:
+      path: "${data.batch}"
+      args: ["${input.platform}"]
+      cwd: "${setting.workspace_root}"

@@ -1,0 +1,45 @@
+display: Code sync
+inputs: [branch, platform, online, sync_label]
+locks: [p4]          # never runs next to another job that also locks p4
+
+probes:              # read from the machine, fresh every time they are used
+  have_label:       { type: p4_at_label, path: "${data.sync_paths}", label: "${input.sync_label}", port: "${data.p4_port}" }
+  pending_resolves: { type: p4_pending_resolves, path: "${data.sync_paths}", port: "${data.p4_port}" }
+
+data:
+  p4_port: "${setting.p4_port}"
+  p4v:     { type: path, value: "${setting.p4v_path}" }
+  depot:   //depot/${input.branch}
+  sync_paths:
+    - "${data.depot}/source/..."
+    - "${data.depot}/script/..."
+    - "${data.depot}/build/..."
+    - when: input.online                 # only when Online? is ticked
+      then: "${data.depot}/assets/online/..."
+    - switch: input.platform             # one path per platform
+      cases:
+        pc:   "${data.depot}/assets/pc/..."
+        ps5:  "${data.depot}/assets/ps5/..."
+        xbox: "${data.depot}/assets/xbox/..."
+
+# Whole job skipped when a label is given and we are already there.
+skip_if: input.sync_label != '' and probe.have_label
+
+steps:
+  - id: sync
+    action: p4_sync
+    with: { port: "${data.p4_port}", paths: "${data.sync_paths}", label: "${input.sync_label}" }
+
+  - id: conflicts
+    action: p4_check_conflicts
+    with: { port: "${data.p4_port}", paths: "${data.sync_paths}" }
+
+  - id: fix
+    action: wait
+    skip_if: steps.conflicts.count == 0
+    with:
+      message: "${steps.conflicts.count} files need resolving. Resolve them in P4V, then press Continue."
+      details: "${steps.conflicts.files}"
+      open: "${data.p4v}"
+      check: probe.pending_resolves == 0
+      allow: [continue, recheck]

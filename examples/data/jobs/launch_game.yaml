@@ -1,0 +1,31 @@
+display: Launch game
+inputs: [platform, config, online]
+
+probes:
+  exe_exists: { type: file_exists, path: "${data.exe}" }
+
+data:
+  vs_platform:
+    switch: input.platform
+    cases: { pc: x64, ps5: PS5, xbox: XSX }
+  exe: { type: path, value: "${setting.workspace_root}/bin/${data.vs_platform}/${input.config}/Game.exe" }
+  args:
+    - -windowed
+    - when: input.online
+      then: -online
+      else: -offline
+
+steps:
+  - id: check_exe
+    action: verify
+    with:
+      checks:
+        - that: probe.exe_exists
+          else: "Game exe not found at ${data.exe}. Build it first."
+
+  - id: launch
+    action: run_exe
+    with:
+      path: "${data.exe}"
+      args: "${data.args}"
+      wait: false

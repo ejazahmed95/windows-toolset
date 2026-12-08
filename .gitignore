@@ -1,0 +1,14 @@
+# Your own data and resources stay local; only the READMEs are committed
+/data/*
+!/data/README.md
+/resources/*
+!/resources/README.md
+
+# Run logs and backups
+runs/
+*.bak
+
+# Python
+venv/
+__pycache__/
+.pytest_cache/
