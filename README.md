@@ -14,7 +14,7 @@ action is one small Python file. The window is built with
   `actions/`. A new job is a new file in `data/jobs/`. There is no list to
   register it in.
 
-Made for Windows (Perforce, IncrediBuild, batch files, `tasklist`).
+Made for Windows (Perforce, git, IncrediBuild, batch files, `tasklist`).
 
 ## Contents
 
@@ -54,10 +54,17 @@ names as `data\settings.yaml`; the local file wins):
 
 ```yaml
 workspace_root: D:/work/game
-p4_port: your-server:1666
+p4_servers:
+  game:   { port: ssl:your-game-server:1666, user: your.name, workspace: your-game-ws }
+  engine: { port: your-engine-server:1666, user: your.name, workspace: your-engine-ws }
+tools_repo: D:/work/tools
+probes_dir: D:/work/toolset/resources/probes
 p4v_path: C:/Program Files/Perforce/p4v.exe
 build_console: C:/Program Files (x86)/IncrediBuild/BuildConsole.exe
 ```
+
+A name in the local file replaces the whole value, so list every p4 server
+there, not only the one you change.
 
 The example jobs use made-up paths (`//depot/<branch>/source/...`,
 `build/Game.sln`, `GenerateProjects.bat`, `bin/<platform>/<config>/Game.exe`).
@@ -70,7 +77,7 @@ first: it lists every command without running anything.
 |---|---|---|
 | **Input** | A value you pick before a run (branch, platform, online?) | `data/inputs.yaml` |
 | **Setting** | A per-machine value (workspace root, path to P4V or BuildConsole) | `data/settings.yaml`, `data/settings.local.yaml` |
-| **Probe** | A value the tool reads from the machine (file exists, already at a p4 label) | declared in a job; code in `probes/` |
+| **Probe** | A value the tool reads from the machine, such as the exit code of a small batch file | declared in a job; code in `probes/`, batch files in `resources/probes/` |
 | **Data** | A job's own values, built from inputs, settings, probes and other data | the `data:` block of a job |
 | **Action** | One kind of thing the tool can do (run an exe, sync p4, edit a file) | `actions/<name>.py` |
 | **Step** | One action with its parameters, inside a job | the `steps:` list of a job |
@@ -155,9 +162,26 @@ holds this machine's values and overrides it. Jobs read them as
 | Setting | Used for |
 |---|---|
 | `max_parallel` | How many jobs of a recipe may run at the same time (default 3) |
-| anything else | Whatever your jobs refer to, such as `workspace_root`, `p4_port`, `p4v_path`, `build_console` |
+| `p4_servers` | Every Perforce server, by name: `port`, `user`, `workspace`. Jobs pick one with `${setting.p4_servers.<name>}` |
+| anything else | Whatever your jobs refer to, such as `workspace_root`, `tools_repo`, `probes_dir`, `p4v_path`, `build_console` |
 
-There are no passwords anywhere. p4 uses the login you already have (`p4 login`).
+```yaml
+p4_servers:
+  game:                           # the name jobs use
+    port: ssl:perforce-game:1666  # the server address (P4PORT)
+    user: your.name               # P4USER
+    workspace: your-name-game     # the client workspace to sync into (P4CLIENT)
+  engine:
+    port: perforce-engine:1666
+    user: your.name
+    workspace: your-name-engine
+```
+
+A field left empty falls back to what `p4 set` shows.
+
+There are no passwords anywhere. p4 uses the login you already have
+(`p4 -p <port> -u <user> login`, once per server); git uses your credential
+manager or SSH key.
 
 ## Placeholders and conditions
 
@@ -168,7 +192,7 @@ There are no passwords anywhere. p4 uses the login you already have (`p4 login`)
 | `${input.branch}` | An input from the form |
 | `${setting.workspace_root}` | A setting |
 | `${data.depot}` | A value from the job's `data:` block |
-| `${probe.have_label}` | A probe, read from the machine at that moment |
+| `${probe.at_label}` | A probe, read from the machine at that moment |
 | `${steps.sync.files_changed}` | Something an earlier step in the same job returned |
 
 A value that is only a placeholder keeps its type (a list stays a list, a bool
@@ -180,9 +204,9 @@ stays a bool). Inside longer text it becomes text: `//depot/${input.branch}`.
 ```
 input.online
 input.online and input.platform in ["ps5", "xbox"]
-input.sync_label != '' and probe.have_label
+input.sync_label != '' and probe.at_label == 0
 steps.conflicts.count == 0
-not probe.exe_exists
+probe.exe_found == 0
 ```
 
 Allowed: names (`input.x`, `setting.x`, `data.x`, `probe.x`, `steps.id.x`),
@@ -224,15 +248,16 @@ data:
 ```yaml
 display: Code sync                 # name shown in the window
 inputs: [branch, platform, online] # which inputs the form asks for
-locks: [p4]                        # jobs sharing a lock never run at the same time
+locks: [p4-game]                   # jobs sharing a lock never run at the same time
 
 probes:                            # name: { type: <probe>, ...its parameters }
-  have_label: { type: p4_at_label, path: "${data.sync_paths}", label: "${input.sync_label}" }
+  at_label: { type: batch_result, path: "${setting.probes_dir}/p4_at_label.bat", args: [...] }
 
 data:                              # the job's own values
+  server: "${setting.p4_servers.game}"
   depot: //depot/${input.branch}
 
-skip_if: probe.have_label          # skip the whole job when true
+skip_if: probe.at_label == 0       # skip the whole job when true
 
 steps:
   - id: sync                       # name later steps use: ${steps.sync.files_changed}
@@ -242,6 +267,7 @@ steps:
     on_fail: ask                   # ask (default), stop or continue
     timeout: 600                   # optional, seconds
     with:                          # the action's parameters
+      server: "${data.server}"
       paths: ["${data.depot}/..."]
 ```
 
@@ -379,15 +405,24 @@ Returns `exit_code`. Fails on any exit code other than 0.
 
 ### `p4_sync`
 
-Syncs Perforce paths, to the latest revision or to a label.
+Syncs Perforce paths from one server, to the latest revision or to a label:
+`p4 -p <port> -u <user> -c <workspace> sync <path>[@<label>]`.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
+| `server` | dict | `{}` | `port`, `user`, `workspace`; usually `${setting.p4_servers.<name>}`. Empty fields use your `p4 set` values |
 | `paths` | list | required | Depot paths, such as `//depot/main/source/...` |
 | `label` | text | `""` | Sync to `<path>@<label>`; empty means latest |
-| `port` | text | `""` | P4PORT; empty uses your `p4 set` value |
 
 Returns `files_changed`. Each changed file is written to the log.
+
+```yaml
+- id: sync
+  action: p4_sync
+  with:
+    server: "${setting.p4_servers.engine}"
+    paths: [//engine/main/...]
+```
 
 ### `p4_check_conflicts`
 
@@ -395,10 +430,33 @@ Lists files that still need resolving (`p4 resolve -n`).
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
+| `server` | dict | `{}` | The same server as the sync |
 | `paths` | list | required | Depot paths |
-| `port` | text | `""` | P4PORT |
 
 Returns `count` and `files`.
+
+### `git_sync`
+
+Brings a local git clone up to date: `git fetch <remote>`, `git checkout
+<branch>`, `git pull --ff-only <remote> <branch>`. Fast-forward only: it never
+makes a merge commit, and fails instead when your clone has diverged.
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `repo` | path | required | The local clone |
+| `branch` | text | `""` | Branch to switch to; empty stays on the current one |
+| `remote` | text | `origin` | The remote to fetch from |
+
+Returns `files_changed` (from `git diff --name-only` between the old and new
+commit). Each changed file is written to the log.
+
+```yaml
+- id: sync
+  action: git_sync
+  with:
+    repo: "${setting.tools_repo}"
+    branch: main
+```
 
 ### `edit_text_section`
 
@@ -438,7 +496,7 @@ message is logged.
   action: verify
   with:
     checks:
-      - that: probe.exe_exists
+      - that: probe.exe_found == 0
         else: "Game exe not found at ${data.exe}. Build it first."
 ```
 
@@ -470,7 +528,7 @@ open the tool to do it in.
     message: "${steps.conflicts.count} files need resolving. Resolve them in P4V, then press Continue."
     details: "${steps.conflicts.files}"
     open: "${data.p4v}"
-    check: probe.pending_resolves == 0
+    check: probe.unresolved == 0
     allow: [continue, recheck]
 ```
 
@@ -487,14 +545,32 @@ is read fresh every time it is used, so Recheck really rechecks.
 | `env_set` | `name` | true when the environment variable is set and not empty |
 | `env_value` | `name` | the environment variable's value, or `""` |
 | `process_running` | `name` (image name, such as `Game.exe`) | true when it is running (`tasklist`) |
-| `p4_at_label` | `path` (one or a list), `label`, `port` | true when a sync would change nothing |
-| `p4_pending_resolves` | `path` (one or a list), `port` | how many files still need resolving |
+| `batch_result` | `path` (a `.bat`), `args`, `cwd` | the batch file's exit code |
+
+`batch_result` is the one to reach for: any check you can write as a batch file
+becomes a probe. The batch file ends with `exit /b <n>`, and the job compares
+the number. The examples use only this kind; their batch files are in
+`examples/resources/probes/`:
+
+| Batch file | Arguments | Exit code |
+|---|---|---|
+| `p4_at_label.bat` | port, user, workspace, depot path, label | 0 when a sync to the label would change nothing, else 1 |
+| `p4_unresolved.bat` | port, user, workspace, depot path | how many files still need resolving |
+| `file_exists.bat` | path | 0 when it exists, else 1 |
 
 ```yaml
 probes:
-  exe_exists:   { type: file_exists, path: "${data.exe}" }
-  game_running: { type: process_running, name: Game.exe }
-  has_vs:       { type: env_set, name: VSINSTALLDIR }
+  unresolved: { type: batch_result, path: "${setting.probes_dir}/p4_unresolved.bat",
+                args: ["${data.server.port}", "${data.server.user}", "${data.server.workspace}", "${data.depot}/..."] }
+  exe_found:  { type: batch_result, path: "${setting.probes_dir}/file_exists.bat", args: ["${data.exe}"] }
+```
+
+```bat
+@echo off
+rem p4_unresolved.bat: the exit code is how many files still need resolving.
+set COUNT=0
+for /f %%N in ('p4 -p %1 -u %2 -c %3 resolve -n "%~4" 2^>nul ^| find /c " - "') do set COUNT=%%N
+exit /b %COUNT%
 ```
 
 ## The window
@@ -520,9 +596,10 @@ The files in `examples/` are a working set. Each one below is used as-is.
 
 ### 1. Sync code, stop if there are conflicts
 
-`examples/data/jobs/code_sync.yaml` syncs a branch, adds the online assets only
-when **Online?** is ticked, adds the assets of the chosen platform, and skips
-the whole job when you asked for a label you are already at.
+`examples/data/jobs/code_sync.yaml` syncs a branch from the `game` p4 server,
+adds the online assets only when **Online?** is ticked, adds the assets of the
+chosen platform, and skips the whole job when you asked for a label you are
+already at (the `p4_at_label.bat` probe exits 0).
 
 With Branch `main`, Platform `ps5`, Online? ticked and no label, the
 resolved `sync_paths` are:
@@ -536,8 +613,12 @@ resolved `sync_paths` are:
 ```
 
 After the sync, `p4_check_conflicts` counts files to resolve. If there are
-any, the `fix` step opens P4V and waits. **Recheck** asks p4 again;
-**Continue** moves on only once nothing is left to resolve.
+any, the `fix` step opens P4V and waits. **Recheck** runs
+`p4_unresolved.bat` again; **Continue** moves on only once it exits 0.
+
+`engine_sync.yaml` does the same from the `engine` server, and
+`tools_sync.yaml` pulls a git clone with `git_sync`. Each locks its own server
+(`p4-game`, `p4-engine`, `git-tools`), so the three run at the same time.
 
 ### 2. Build and check the result
 
@@ -558,7 +639,7 @@ the dry run logs:
 
 ```
 build  would: C:/Program Files (x86)/IncrediBuild/BuildConsole.exe D:/work/game/build/Game.sln /build /cfg=Release|x64
-check_exe  would: Verify: probe.exe_exists
+check_exe  would: Verify: probe.exe_found == 0
 Build game (dry run): ok
 ```
 
@@ -596,7 +677,7 @@ Branch=${input.branch}
 without waiting. With Online? unticked, the dry run logs:
 
 ```
-check_exe  would: Verify: probe.exe_exists
+check_exe  would: Verify: probe.exe_found == 0
 launch  would: Run D:/work/game/bin/x64/Release/Game.exe -windowed -offline
 ```
 
@@ -605,12 +686,15 @@ launch  would: Run D:/work/game/bin/x64/Release/Game.exe -windowed -offline
 `examples/data/recipes/morning_setup.yaml` runs all of the above:
 
 ```
-Sync ──┬── Generate projects ── Build game ──┬── Launch
-       └── Local config ─────────────────────┘
+Sync ─────────┬──┬── Generate projects ── Build game ──┬── Launch
+Engine sync ──┤  └── Local config ─────────────────────┘
+Tools sync ───┘
 ```
 
-Local config runs at the same time as Generate projects and Build game. If the
-build fails, Launch is `blocked`, and Local config still finishes.
+The three syncs run side by side; Generate projects waits for all of them.
+Local config needs only Sync, and runs at the same time as Generate projects
+and Build game. If the build fails, Launch is `blocked`, and Local config still
+finishes.
 
 ### 6. Your own job in two minutes
 
@@ -681,7 +765,7 @@ class CopyFile(Action):
   `text`, `bool`, `int`, `list`, `dict`, `path`, `condition`, `any`.
 - `ctx` gives the action what it may touch: `ctx.run(args, cwd, env)` runs a
   program (output goes to the log, Cancel and the step's timeout are wired in),
-  `ctx.process`, `ctx.p4`, `ctx.shell`, `ctx.log(line)`, `ctx.check(condition)`,
+  `ctx.process`, `ctx.p4`, `ctx.git`, `ctx.shell`, `ctx.log(line)`, `ctx.check(condition)`,
   `ctx.fill(text)`, `ctx.ok(message, **outputs)`, `ctx.fail(message)`,
   `ctx.skip()`.
 - Programs are run through `ctx`, never through `subprocess` directly, so
@@ -697,7 +781,7 @@ toolset.py          start here: opens the window
 core/               engine, loader, conditions, placeholders; no UI code
 actions/            one file per action
 probes/             one file per probe
-ports.py            the edge: running programs, p4, opening Explorer
+ports.py            the edge: running programs, p4, git, opening Explorer
 ui/                 the Dear PyGui pages
 data/               your jobs, recipes, inputs and settings (see its README)
 resources/          text files your jobs use (see its README)

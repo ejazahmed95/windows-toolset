@@ -76,6 +76,7 @@ class Ctx:
     def __init__(self, engine, run, job_run, step_run, scope):
         self.process = engine.ports.process
         self.p4 = engine.ports.p4
+        self.git = engine.ports.git
         self.shell = engine.ports.shell
         self.resources_dir = engine.project.resources_dir
         self.cancel = job_run.cancel

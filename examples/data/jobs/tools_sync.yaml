@@ -1,0 +1,14 @@
+display: Tools sync (git)
+inputs: []
+locks: [git-tools]
+
+data:
+  repo: { type: path, value: "${setting.tools_repo}" }
+
+steps:
+  - id: sync
+    action: git_sync
+    with:
+      repo: "${data.repo}"
+      branch: main          # empty stays on the branch the clone is on
+      remote: origin

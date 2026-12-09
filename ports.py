@@ -1,8 +1,8 @@
 """The edge of the tool: everything outside it is reached through these.
 
 Actions never start programs themselves; they go through ProcessRunner, so
-it can be swapped for a fake. P4 is built on ProcessRunner and reads the text
-p4 prints.
+it can be swapped for a fake. P4 and Git are built on ProcessRunner and read
+the text p4 and git print.
 """
 import os
 import signal
@@ -86,14 +86,31 @@ class P4Error(Exception):
 
 
 class P4:
-    """The p4 command line. Uses the login and workspace `p4 set` shows."""
+    """The p4 command line, for any number of servers.
+
+    A server is a dict from settings: { port, user, workspace }. A missing or
+    empty value falls back to what `p4 set` shows. The login is the one you
+    already have (`p4 login`); there are no passwords here.
+    """
 
     CHANGED = (" - updating ", " - added as ", " - deleted as ", " - refreshing ", " - replacing ")
+    FLAGS = (("port", "-p"), ("user", "-u"), ("workspace", "-c"))
 
     def __init__(self, process):
         self.process = process
 
-    def _run(self, port, args, on_line=None, cancel=None):
+    def command(self, server, args):
+        server = server or {}
+        unknown = sorted(set(server) - {key for key, _ in self.FLAGS})
+        if unknown:
+            raise P4Error(f"unknown server field(s): {', '.join(unknown)} (use port, user, workspace)")
+        command = ["p4"]
+        for key, flag in self.FLAGS:
+            if server.get(key):
+                command += [flag, str(server[key])]
+        return command + args
+
+    def _run(self, server, args, on_line=None, cancel=None):
         lines = []
 
         def keep(line):
@@ -101,8 +118,7 @@ class P4:
             if on_line:
                 on_line(line)
 
-        command = ["p4"] + (["-p", port] if port else []) + args
-        code = self.process.run(command, on_line=keep, cancel=cancel)
+        code = self.process.run(self.command(server, args), on_line=keep, cancel=cancel)
         errors = [line for line in lines if "error" in line.lower() or "failed" in line.lower()]
         if code != 0 and errors:
             raise P4Error(" ".join(errors))
@@ -110,22 +126,60 @@ class P4:
             raise P4Error(lines[-1] if lines else f"p4 exit code {code}")
         return lines
 
-    def sync(self, port, path, label="", on_line=None, cancel=None, preview=False):
+    def sync(self, server, path, label="", on_line=None, cancel=None):
         """Sync one path. Returns the files that changed."""
         target = path + (f"@{label}" if label else "")
-        args = ["sync"] + (["-n"] if preview else []) + [target]
-        lines = self._run(port, args, on_line, cancel)
+        lines = self._run(server, ["sync", target], on_line, cancel)
         return [line.split(" - ")[0] for line in lines
                 if any(mark in line for mark in self.CHANGED)]
 
-    def at_label(self, port, path, label=""):
-        """True when a sync to this label would change nothing."""
-        return not self.sync(port, path, label, preview=True)
-
-    def pending_resolves(self, port, path):
+    def pending_resolves(self, server, path):
         """The files that still need resolving under a path."""
-        lines = self._run(port, ["resolve", "-n", path])
+        lines = self._run(server, ["resolve", "-n", path])
         return [line.split(" - ")[0] for line in lines if " - " in line]
+
+
+class GitError(Exception):
+    pass
+
+
+class Git:
+    """The git command line. Each repo is a local clone; its remotes say where it syncs from."""
+
+    def __init__(self, process):
+        self.process = process
+
+    def _run(self, repo, args, on_line=None, cancel=None):
+        lines = []
+
+        def keep(line):
+            lines.append(line)
+            if on_line:
+                on_line(line)
+
+        code = self.process.run(["git", "-C", repo] + args, on_line=keep, cancel=cancel)
+        if code != 0:
+            raise GitError(lines[-1] if lines else f"git exit code {code}")
+        return lines
+
+    def head(self, repo):
+        lines = [line.strip() for line in self._run(repo, ["rev-parse", "HEAD"]) if line.strip()]
+        return lines[-1] if lines else ""
+
+    def sync(self, repo, remote="origin", branch="", on_line=None, cancel=None):
+        """Fetch, switch to the branch (when given) and fast-forward. Returns the files that changed."""
+        before = self.head(repo)
+        self._run(repo, ["fetch", remote], on_line, cancel)
+        if branch:
+            self._run(repo, ["checkout", branch], on_line, cancel)
+            self._run(repo, ["pull", "--ff-only", remote, branch], on_line, cancel)
+        else:
+            self._run(repo, ["pull", "--ff-only"], on_line, cancel)
+        after = self.head(repo)
+        if not before or before == after:
+            return []
+        return [line.strip() for line in self._run(repo, ["diff", "--name-only", before, after])
+                if line.strip()]
 
 
 class Ports:
@@ -133,3 +187,4 @@ class Ports:
         self.process = process
         self.shell = shell
         self.p4 = P4(process)
+        self.git = Git(process)

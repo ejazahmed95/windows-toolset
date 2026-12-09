@@ -1,11 +1,17 @@
 display: Morning setup
 items:
-  - name: Sync
+  - name: Sync               # the three syncs run at the same time
     job: code_sync
+
+  - name: Engine sync
+    job: engine_sync
+
+  - name: Tools sync
+    job: tools_sync
 
   - name: Generate projects
     job: generate_projects
-    depends_on: [Sync]
+    depends_on: [Sync, Engine sync, Tools sync]
 
   - name: Local config          # runs next to Generate projects and Build game
     job: patch_local_config
