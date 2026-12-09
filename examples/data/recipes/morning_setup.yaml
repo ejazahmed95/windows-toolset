@@ -1,0 +1,20 @@
+display: Morning setup
+items:
+  - name: Sync
+    job: code_sync
+
+  - name: Generate projects
+    job: generate_projects
+    depends_on: [Sync]
+
+  - name: Local config          # runs next to Generate projects and Build game
+    job: patch_local_config
+    depends_on: [Sync]
+
+  - name: Build game
+    job: build_game
+    depends_on: [Generate projects]
+
+  - name: Launch
+    job: launch_game
+    depends_on: [Build game, Local config]
