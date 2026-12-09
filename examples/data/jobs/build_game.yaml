@@ -1,0 +1,29 @@
+display: Build game
+inputs: [platform, config]
+locks: [build]
+
+probes:
+  exe_found: { type: batch_result, path: "${setting.probes_dir}/file_exists.bat", args: ["${data.exe}"] }   # exit 0 = found
+
+data:
+  solution: { type: path, value: "${setting.workspace_root}/build/Game.sln" }
+  vs_platform:
+    switch: input.platform
+    cases: { pc: x64, ps5: PS5, xbox: XSX }
+  exe: { type: path, value: "${setting.workspace_root}/bin/${data.vs_platform}/${input.config}/Game.exe" }
+
+steps:
+  - id: build
+    action: build_solution
+    with:
+      build_console: "${setting.build_console}"
+      solution: "${data.solution}"
+      config: "${input.config}"
+      platform: "${data.vs_platform}"
+
+  - id: check_exe
+    action: verify
+    with:
+      checks:
+        - that: probe.exe_found == 0
+          else: "Game exe not found at ${data.exe}"

@@ -1,0 +1,24 @@
+display: Engine sync
+inputs: [sync_label]
+locks: [p4-engine]   # a different server, so it runs next to Code sync
+
+data:
+  server: "${setting.p4_servers.engine}"
+  sync_paths:
+    - //engine/main/...
+
+steps:
+  - id: sync
+    action: p4_sync
+    with: { server: "${data.server}", paths: "${data.sync_paths}", label: "${input.sync_label}" }
+
+  - id: conflicts
+    action: p4_check_conflicts
+    with: { server: "${data.server}", paths: "${data.sync_paths}" }
+
+  - id: check
+    action: verify
+    with:
+      checks:
+        - that: steps.conflicts.count == 0
+          else: "${steps.conflicts.count} engine files need resolving in P4V."

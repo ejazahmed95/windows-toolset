@@ -1,0 +1,29 @@
+# Shared settings. Put this machine's own values in settings.local.yaml
+# (same names; that file wins and is not submitted). A name set there
+# replaces the whole value here, so copy all of p4_servers when you change it.
+
+# Perforce servers. A job names the one it uses: ${setting.p4_servers.game}.
+# port is the server address, workspace is the client to sync into.
+# An empty value uses what `p4 set` shows. Log in once with `p4 login`.
+p4_servers:
+  game:
+    port: ssl:perforce-game:1666
+    user: your.name
+    workspace: your-name-game
+  engine:
+    port: perforce-engine:1666
+    user: your.name
+    workspace: your-name-engine
+
+# Git clones (local folders); each one syncs from its own remote.
+tools_repo: C:/work/tools
+
+p4v_path: C:/Program Files/Perforce/p4v.exe
+build_console: C:/Program Files (x86)/IncrediBuild/BuildConsole.exe
+workspace_root: C:/work/game
+
+# The folder with your probe batch files (examples in resources/probes/).
+probes_dir: C:/work/toolset/resources/probes
+
+# How many jobs of a recipe may run at the same time.
+max_parallel: 3

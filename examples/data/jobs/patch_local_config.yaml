@@ -1,0 +1,19 @@
+display: Patch local config
+inputs: [online, branch]
+
+data:
+  config_file: { type: path, value: "${setting.workspace_root}/config/local.ini" }
+  snippet:     { type: path, value: online_backend.ini }     # a file in resources/
+
+steps:
+  - id: backend
+    action: edit_text_section
+    with:
+      file: "${data.config_file}"
+      section: backend
+      content_file: "${data.snippet}"
+      comment: ";"
+      mode:
+        when: input.online
+        then: replace_section
+        else: remove_section

@@ -1,0 +1,31 @@
+# Every input the jobs can ask for. Jobs refer to these by name.
+# Types: text, bool, choice, int, path
+
+branch:
+  display: Branch
+  type: text
+  default: main
+
+platform:
+  display: Platform
+  type: choice
+  choices: [pc, ps5, xbox]
+  default: pc
+
+config:
+  display: Configuration
+  type: choice
+  choices: [Debug, Release]
+  default: Release
+
+online:
+  display: Online?
+  type: bool
+  default: true
+
+sync_label:
+  display: Sync label
+  type: text
+  default: ""
+  required: false
+  help: p4 label to sync to. Empty means latest.
